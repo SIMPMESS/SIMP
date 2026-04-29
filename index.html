@@ -3,10 +3,14 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=yes, viewport-fit=cover">
-    <title>SIMP · Secure Messenger</title>
+    <title>SIMP · Cross‑Device Messenger</title>
     <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,700;12..96,800&family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
     <script src="https://cdn.tailwindcss.com"></script>
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0-beta3/css/all.min.css">
+    <!-- Firebase SDKs -->
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-firestore-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/10.8.0/firebase-auth-compat.js"></script>
     <style>
         * { font-family: 'Plus Jakarta Sans', sans-serif; }
         body { background: #000000; overflow: hidden; }
@@ -15,14 +19,14 @@
         @keyframes messagePop { 0% { opacity: 0; transform: scale(0.9) translateY(10px); } 80% { transform: scale(1.02); } 100% { opacity: 1; transform: scale(1) translateY(0); } }
         .animate-float-in { animation: floatIn 0.4s cubic-bezier(0.2, 0.9, 0.4, 1.1) forwards; }
         .message-new { animation: messagePop 0.25s ease-out forwards; }
-        .online-dot { width: 10px; height: 10px; background: #22c55e; border-radius: 50%; display: inline-block; box-shadow: 0 0 2px #22c55e; }
+        .online-dot { width: 10px; height: 10px; background: #22c55e; border-radius: 50%; display: inline-block; box-shadow: 0 0 2px #22c55e; animation: pulse 1.5s infinite; }
+        @keyframes pulse { 0% { opacity: 0.5; } 50% { opacity: 1; } 100% { opacity: 0.5; } }
         .offline-dot { width: 10px; height: 10px; background: #9ca3af; border-radius: 50%; display: inline-block; }
         .glass-card { background: rgba(255,255,255,0.96); backdrop-filter: blur(8px); border: 1px solid #e5e7eb; }
         .chat-bg { background: #f9fafb; }
-        .sidebar-glass { background: #ffffff; border-right: 1px solid #e5e7eb; }
         .send-btn, .attach-btn, .menu-btn { transition: all 0.2s; }
         .send-btn:active, .attach-btn:active, .menu-btn:active { transform: scale(0.95); }
-        .contact-item, .request-item { transition: all 0.2s cubic-bezier(0.2, 0.9, 0.4, 1.1); cursor: pointer; }
+        .contact-item, .request-item { transition: all 0.2s; cursor: pointer; }
         .contact-item:active, .request-item:active { background: #e5e7eb; transform: translateX(4px); }
         .active-chat { background: #e5e7eb; border-left: 4px solid #000000; }
         ::-webkit-scrollbar { width: 4px; }
@@ -32,29 +36,9 @@
         .file-preview { max-width: 180px; max-height: 130px; border-radius: 12px; margin-top: 5px; cursor: pointer; }
         .sent-bubble { background: #000000; color: white; }
         .received-bubble { background: #e5e7eb; color: #111827; }
-        .emoji-picker {
-            position: fixed;
-            bottom: 70px;
-            left: 10px;
-            right: 10px;
-            max-width: 100%;
-            background: white;
-            border-radius: 20px;
-            box-shadow: 0 10px 25px rgba(0,0,0,0.2);
-            border: 1px solid #e5e7eb;
-            overflow-y: auto;
-            z-index: 60;
-            padding: 0.5rem;
-            display: grid;
-            grid-template-columns: repeat(6, 1fr);
-            gap: 0.3rem;
-            max-height: 280px;
-        }
-        @media (min-width: 640px) {
-            .emoji-picker { left: 80px; right: auto; width: 320px; grid-template-columns: repeat(8, 1fr); }
-        }
-        .emoji-picker span { font-size: 1.5rem; cursor: pointer; text-align: center; padding: 8px; border-radius: 12px; transition: background 0.1s; }
-        .emoji-picker span:active { background: #e5e7eb; }
+        .emoji-picker { position: fixed; bottom: 70px; left: 10px; right: 10px; max-width: 100%; background: white; border-radius: 20px; box-shadow: 0 10px 25px rgba(0,0,0,0.2); border: 1px solid #e5e7eb; overflow-y: auto; z-index: 60; padding: 0.5rem; display: grid; grid-template-columns: repeat(6, 1fr); gap: 0.3rem; max-height: 280px; }
+        @media (min-width: 640px) { .emoji-picker { left: 80px; right: auto; width: 320px; grid-template-columns: repeat(8, 1fr); } }
+        .emoji-picker span { font-size: 1.5rem; cursor: pointer; text-align: center; padding: 8px; border-radius: 12px; }
         .drawer { position: fixed; top: 0; left: -100%; width: 85%; max-width: 320px; height: 100%; background: white; z-index: 100; transition: left 0.3s ease; box-shadow: 2px 0 10px rgba(0,0,0,0.1); overflow-y: auto; }
         .drawer.open { left: 0; }
         .overlay { position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); z-index: 99; display: none; }
@@ -66,220 +50,192 @@
 <div id="appRoot" class="h-screen w-full flex items-center justify-center"></div>
 
 <script>
-    // ---------- STORAGE KEYS ----------
-    const STORAGE_USERS = "simp_bw_messenger_users";
-    const STORAGE_MESSAGES = "simp_bw_messenger_msgs";
-    const STORAGE_SESSION = "simp_bw_messenger_session";
-    const STORAGE_FRIEND_REQUESTS = "simp_bw_messenger_requests";
-    const STORAGE_FRIENDSHIPS = "simp_bw_messenger_friends";
-    const STORAGE_ONLINE = "simp_bw_messenger_online";
+<script type="module">
+  // Import the functions you need from the SDKs you need
+  import { initializeApp } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-app.js";
+  import { getAnalytics } from "https://www.gstatic.com/firebasejs/12.12.1/firebase-analytics.js";
+  // TODO: Add SDKs for Firebase products that you want to use
+  // https://firebase.google.com/docs/web/setup#available-libraries
 
-    // ----- helpers -----
-    function getUsers() { return JSON.parse(localStorage.getItem(STORAGE_USERS) || '[]'); }
-    function saveUsers(u) { localStorage.setItem(STORAGE_USERS, JSON.stringify(u)); }
-    function getMessages() { return JSON.parse(localStorage.getItem(STORAGE_MESSAGES) || '[]'); }
-    function saveMessages(m) { localStorage.setItem(STORAGE_MESSAGES, JSON.stringify(m)); }
-    function getFriendRequests() { return JSON.parse(localStorage.getItem(STORAGE_FRIEND_REQUESTS) || '[]'); }
-    function saveFriendRequests(r) { localStorage.setItem(STORAGE_FRIEND_REQUESTS, JSON.stringify(r)); }
-    function getFriendships() { return JSON.parse(localStorage.getItem(STORAGE_FRIENDSHIPS) || '[]'); }
-    function saveFriendships(f) { localStorage.setItem(STORAGE_FRIENDSHIPS, JSON.stringify(f)); }
+  // Your web app's Firebase configuration
+  // For Firebase JS SDK v7.20.0 and later, measurementId is optional
+  const firebaseConfig = {
+    apiKey: "AIzaSyBPhPBPZEYwz-D2QImsjET86n8FvXJvOOU",
+    authDomain: "simp-messenger-63d4a.firebaseapp.com",
+    projectId: "simp-messenger-63d4a",
+    storageBucket: "simp-messenger-63d4a.firebasestorage.app",
+    messagingSenderId: "424723239775",
+    appId: "1:424723239775:web:8b3ab5d7deadec0e111cea",
+    measurementId: "G-ENP20YPXTC"
+  };
 
-    // online status with GREEN dot
-    function updateOnlineStatus(username, online) {
-        let map = JSON.parse(localStorage.getItem(STORAGE_ONLINE) || '{}');
-        if (online) map[username] = Date.now();
-        else delete map[username];
-        localStorage.setItem(STORAGE_ONLINE, JSON.stringify(map));
-        triggerStorageUpdate();
-    }
-    function isUserOnline(username) {
-        let map = JSON.parse(localStorage.getItem(STORAGE_ONLINE) || '{}');
-        let last = map[username];
-        return last && (Date.now() - last) < 10000;
-    }
-    let heartbeat = null;
-    function startHeartbeat(user) { if(heartbeat) clearInterval(heartbeat); updateOnlineStatus(user, true); heartbeat = setInterval(() => { if(user) updateOnlineStatus(user, true); }, 5000); }
-    function stopHeartbeat(user) { if(heartbeat) clearInterval(heartbeat); if(user) updateOnlineStatus(user, false); }
+  // Initialize Firebase
+  const app = initializeApp(firebaseConfig);
+  const analytics = getAnalytics(app);
+</script>
 
-    // friendship
-    function areFriends(u1, u2) {
-        let f = getFriendships();
-        return f.some(fr => (fr.user1 === u1 && fr.user2 === u2) || (fr.user1 === u2 && fr.user2 === u1));
+    // Initialize Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.firestore();
+    const auth = firebase.auth();
+
+    let currentUser = null;
+    let activeChatUserId = null;
+    let messageUnsubscribe = null;
+
+    const usersRef = db.collection("users");
+    const friendRequestsRef = db.collection("friendRequests");
+    const friendshipsRef = db.collection("friendships");
+    const messagesRef = db.collection("messages");
+    const onlineStatusRef = db.collection("onlineStatus");
+
+    // ---------- Auth ----------
+    async function register(email, password, username, profilePicBase64 = null) {
+        if (username.length < 3) return { success: false, error: "Username min 3 characters" };
+        if (password.length < 6) return { success: false, error: "Password min 6 characters" };
+        const existing = await usersRef.where("username", "==", username).get();
+        if (!existing.empty) return { success: false, error: "Username already taken" };
+        try {
+            const cred = await auth.createUserWithEmailAndPassword(email, password);
+            const uid = cred.user.uid;
+            const avatar = profilePicBase64 || `https://ui-avatars.com/api/?background=000000&color=fff&name=${encodeURIComponent(username)}&rounded=true&size=128`;
+            await usersRef.doc(uid).set({
+                uid: uid, username, profilePic: avatar, email,
+                lastUsernameChange: null,
+                createdAt: firebase.firestore.FieldValue.serverTimestamp()
+            });
+            return { success: true, user: { uid, username, profilePic: avatar, email } };
+        } catch (err) {
+            return { success: false, error: err.message };
+        }
     }
-    function getFriendsList(username) {
-        let f = getFriendships();
-        return f.filter(fr => fr.user1 === username || fr.user2 === username).map(fr => fr.user1 === username ? fr.user2 : fr.user1);
+
+    async function login(email, password) {
+        try {
+            const cred = await auth.signInWithEmailAndPassword(email, password);
+            const uid = cred.user.uid;
+            const userDoc = await usersRef.doc(uid).get();
+            if (!userDoc.exists) { await auth.signOut(); return { success: false, error: "Profile missing. Register first." }; }
+            return { success: true, user: { uid, ...userDoc.data() } };
+        } catch (err) {
+            return { success: false, error: err.message };
+        }
     }
-    function sendFriendRequest(from, to) {
-        let requests = getFriendRequests();
-        if (requests.some(r => r.from === from && r.to === to && r.status === 'pending')) return false;
-        if (areFriends(from, to)) return false;
-        requests.push({ id: Date.now()+'_'+Math.random(), from, to, status: 'pending', timestamp: Date.now() });
-        saveFriendRequests(requests);
-        triggerStorageUpdate();
+
+    function logout() { auth.signOut(); }
+
+    // ---------- Online status ----------
+    let presenceUnsubscribe = null;
+    function startPresence() {
+        if (!currentUser) return;
+        const statusDoc = onlineStatusRef.doc(currentUser.uid);
+        const updateStatus = async (online) => {
+            await statusDoc.set({ online, lastSeen: firebase.firestore.FieldValue.serverTimestamp() }, { merge: true });
+        };
+        updateStatus(true);
+        presenceUnsubscribe = statusDoc.onSnapshot(() => {});
+        window.addEventListener('beforeunload', () => updateStatus(false));
+        const heartbeat = setInterval(() => updateStatus(true), 20000);
+        return () => { clearInterval(heartbeat); presenceUnsubscribe(); };
+    }
+    async function isUserOnline(uid) {
+        const doc = await onlineStatusRef.doc(uid).get();
+        return doc.exists && doc.data().online === true;
+    }
+
+    // ---------- Friendship ----------
+    async function areFriends(uid1, uid2) {
+        const q = await friendshipsRef.where("users", "array-contains", uid1).get();
+        return q.docs.some(doc => doc.data().users.includes(uid2));
+    }
+    async function getFriendsList(uid) {
+        const q = await friendshipsRef.where("users", "array-contains", uid).get();
+        return q.docs.map(doc => doc.data().users.find(u => u !== uid));
+    }
+    async function sendFriendRequest(fromUid, toUid) {
+        const existing = await friendRequestsRef.where("from", "==", fromUid).where("to", "==", toUid).where("status", "==", "pending").get();
+        if (!existing.empty) return false;
+        await friendRequestsRef.add({ from: fromUid, to: toUid, status: "pending", timestamp: firebase.firestore.FieldValue.serverTimestamp() });
         return true;
     }
-    function acceptRequest(requestId) {
-        let requests = getFriendRequests();
-        let req = requests.find(r => r.id === requestId);
-        if (!req || req.status !== 'pending') return false;
-        req.status = 'accepted';
-        saveFriendRequests(requests);
-        let f = getFriendships();
-        f.push({ user1: req.from, user2: req.to, since: Date.now() });
-        saveFriendships(f);
-        triggerStorageUpdate();
-        return true;
+    async function acceptRequest(requestId) {
+        const req = await friendRequestsRef.doc(requestId).get();
+        if (!req.exists) return;
+        const { from, to } = req.data();
+        await friendRequestsRef.doc(requestId).update({ status: "accepted" });
+        await friendshipsRef.add({ users: [from, to], since: firebase.firestore.FieldValue.serverTimestamp() });
     }
-    function rejectRequest(requestId) {
-        let requests = getFriendRequests();
-        let idx = requests.findIndex(r => r.id === requestId);
-        if (idx !== -1) requests.splice(idx,1);
-        saveFriendRequests(requests);
-        triggerStorageUpdate();
-    }
-    function getPendingRequestsForUser(username) {
-        return getFriendRequests().filter(r => r.to === username && r.status === 'pending');
+    async function rejectRequest(requestId) { await friendRequestsRef.doc(requestId).delete(); }
+    async function getPendingRequestsForUser(uid) {
+        const q = await friendRequestsRef.where("to", "==", uid).where("status", "==", "pending").get();
+        return q.docs.map(doc => ({ id: doc.id, ...doc.data() }));
     }
 
-    // messages (friend only)
-    function sendMessage(from, to, text, attachment=null) {
-        if (!areFriends(from, to)) return null;
-        let msg = { id: Date.now()+'_'+Math.random(), fromUser: from, toUser: to, text: text || "", timestamp: Date.now(), status: 'sent' };
+    // ---------- Messages ----------
+    async function sendMessage(fromUid, toUid, text, attachment = null) {
+        if (!(await areFriends(fromUid, toUid))) return;
+        const msg = { from: fromUid, to: toUid, text: text || "", timestamp: firebase.firestore.FieldValue.serverTimestamp(), status: "sent" };
         if (attachment) msg.attachment = attachment;
-        let msgs = getMessages();
-        msgs.push(msg);
-        saveMessages(msgs);
-        triggerStorageUpdate();
-        return msg;
+        await messagesRef.add(msg);
     }
-    function getConversation(u1, u2) {
-        if (!areFriends(u1, u2)) return [];
-        let all = getMessages();
-        return all.filter(m => (m.fromUser === u1 && m.toUser === u2) || (m.fromUser === u2 && m.toUser === u1)).sort((a,b)=>a.timestamp-b.timestamp);
+    async function loadMessagesListener(uid1, uid2, callback) {
+        if (messageUnsubscribe) messageUnsubscribe();
+        const q = messagesRef.where("from", "in", [[uid1, uid2], [uid2, uid1]]).orderBy("timestamp", "asc");
+        messageUnsubscribe = q.onSnapshot(async snapshot => {
+            for (const change of snapshot.docChanges()) {
+                const data = change.doc.data();
+                if (data.to === uid1 && data.status === 'sent') await messagesRef.doc(change.doc.id).update({ status: 'delivered' });
+                if (data.to === uid1 && data.status === 'delivered') await messagesRef.doc(change.doc.id).update({ status: 'seen' });
+            }
+            const messages = snapshot.docs.map(doc => ({ id: doc.id, ...doc.data() }));
+            callback(messages);
+        });
     }
-    function updateMsgStatus(condition, newStatus) {
-        let msgs = getMessages();
-        let changed = false;
-        msgs = msgs.map(m => { if(condition(m) && m.status !== newStatus) { changed=true; return {...m, status: newStatus}; } return m; });
-        if(changed) saveMessages(msgs);
-        return changed;
-    }
-    function markDelivered(currentUser, fromFriend) { updateMsgStatus(m => m.toUser === currentUser && m.fromUser === fromFriend && m.status === 'sent', 'delivered'); }
-    function markSeen(currentUser, fromFriend) { updateMsgStatus(m => m.toUser === currentUser && m.fromUser === fromFriend && m.status === 'delivered', 'seen'); }
 
-    // username change (14 days cooldown)
-    function canChangeUsername(user) {
-        if (!user.lastUsernameChange) return true;
-        const daysSince = (Date.now() - user.lastUsernameChange) / (1000 * 60 * 60 * 24);
-        return daysSince >= 14;
+    // ---------- Profile & username ----------
+    async function updateProfilePic(uid, base64) {
+        await usersRef.doc(uid).update({ profilePic: base64 });
+        if (currentUser && currentUser.uid === uid) currentUser.profilePic = base64;
     }
-    function changeUsername(oldUsername, newUsername) {
+    async function changeUsername(uid, newUsername) {
         if (newUsername.length < 3) return { success: false, error: "Min 3 characters" };
-        let users = getUsers();
-        if (users.some(u => u.username === newUsername)) return { success: false, error: "Username already exists" };
-        let user = users.find(u => u.username === oldUsername);
-        if (!user) return { success: false, error: "User not found" };
-        if (!canChangeUsername(user)) {
-            const nextChange = new Date(user.lastUsernameChange + 14*24*60*60*1000);
-            return { success: false, error: `Can change again after ${nextChange.toLocaleDateString()}` };
+        const existing = await usersRef.where("username", "==", newUsername).get();
+        if (!existing.empty) return { success: false, error: "Username taken" };
+        const userDoc = await usersRef.doc(uid).get();
+        const lastChange = userDoc.data().lastUsernameChange?.toDate?.() || null;
+        if (lastChange && (Date.now() - lastChange.getTime()) < 14 * 24 * 60 * 60 * 1000) {
+            const next = new Date(lastChange.getTime() + 14*24*60*60*1000);
+            return { success: false, error: `Can change again after ${next.toLocaleDateString()}` };
         }
-        user.username = newUsername;
-        user.lastUsernameChange = Date.now();
-        saveUsers(users);
-        
-        let msgs = getMessages();
-        let msgChanged = false;
-        msgs = msgs.map(m => {
-            if (m.fromUser === oldUsername) { m.fromUser = newUsername; msgChanged = true; }
-            if (m.toUser === oldUsername) { m.toUser = newUsername; msgChanged = true; }
-            return m;
-        });
-        if (msgChanged) saveMessages(msgs);
-        
-        let reqs = getFriendRequests();
-        let reqChanged = false;
-        reqs = reqs.map(r => {
-            if (r.from === oldUsername) { r.from = newUsername; reqChanged = true; }
-            if (r.to === oldUsername) { r.to = newUsername; reqChanged = true; }
-            return r;
-        });
-        if (reqChanged) saveFriendRequests(reqs);
-        
-        let friends = getFriendships();
-        let friendChanged = false;
-        friends = friends.map(f => {
-            if (f.user1 === oldUsername) { f.user1 = newUsername; friendChanged = true; }
-            if (f.user2 === oldUsername) { f.user2 = newUsername; friendChanged = true; }
-            return f;
-        });
-        if (friendChanged) saveFriendships(friends);
-        
-        let onlineMap = JSON.parse(localStorage.getItem(STORAGE_ONLINE) || '{}');
-        if (onlineMap[oldUsername]) {
-            onlineMap[newUsername] = onlineMap[oldUsername];
-            delete onlineMap[oldUsername];
-            localStorage.setItem(STORAGE_ONLINE, JSON.stringify(onlineMap));
-        }
-        
-        if (currentUser && currentUser.username === oldUsername) {
-            currentUser.username = newUsername;
-            currentUser.profilePic = user.profilePic;
-            setCurrentUser(currentUser);
-        }
-        triggerStorageUpdate();
+        await usersRef.doc(uid).update({ username: newUsername, lastUsernameChange: firebase.firestore.FieldValue.serverTimestamp() });
+        if (currentUser && currentUser.uid === uid) currentUser.username = newUsername;
         return { success: true, newUsername };
     }
 
-    // auth
-    function register(username, password, pic=null) {
-        let users = getUsers();
-        if (users.find(u=>u.username===username)) return { success: false, error: "Exists" };
-        if(username.length<3) return { success: false, error: "Min 3" };
-        if(password.length<4) return { success: false, error: "Min 4" };
-        let avatar = pic || `https://ui-avatars.com/api/?background=000000&color=fff&name=${encodeURIComponent(username)}&rounded=true&size=128`;
-        users.push({ id: Date.now()+'_'+Math.random(), username, password, profilePic: avatar, lastUsernameChange: null });
-        saveUsers(users);
-        return { success: true, user: { username, profilePic: avatar } };
-    }
-    function login(username, password) {
-        let users = getUsers();
-        let u = users.find(u=>u.username===username && u.password===password);
-        if(!u) return { success: false, error: "Invalid" };
-        return { success: true, user: { username: u.username, profilePic: u.profilePic, lastUsernameChange: u.lastUsernameChange } };
-    }
-    function getCurrentUser() { let s = sessionStorage.getItem(STORAGE_SESSION); return s ? JSON.parse(s) : null; }
-    function setCurrentUser(u) { if(u) sessionStorage.setItem(STORAGE_SESSION, JSON.stringify(u)); else sessionStorage.removeItem(STORAGE_SESSION); }
-
-    function triggerStorageUpdate() { window.dispatchEvent(new Event('storage')); }
-    function escapeHtml(s) { if(!s) return ''; return s.replace(/[&<>]/g, m=> m==='&'?'&amp;': m==='<'?'&lt;':'&gt;'); }
-    function formatTime(ts) { return new Date(ts).toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'}); }
-    function formatDateHeader(ts) { return new Date(ts).toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'}); }
-    
+    // Helper UI functions (same as before – combined for brevity)
+    function escapeHtml(s) { if (!s) return ''; return s.replace(/[&<>]/g, m => m === '&' ? '&amp;' : m === '<' ? '&lt;' : '&gt;'); }
+    function formatTime(ts) { if (!ts) return ''; const d = ts.toDate ? ts.toDate() : new Date(ts); return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }); }
+    function formatDateHeader(ts) { if (!ts) return ''; const d = ts.toDate ? ts.toDate() : new Date(ts); return d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' }); }
     function renderStatusIcon(status, isSent) {
         if (isSent) {
             if (status === 'sent') return '<i class="fas fa-check text-white text-xs status-tick"></i>';
             if (status === 'delivered') return '<i class="fas fa-check-double text-white text-xs status-tick"></i>';
             if (status === 'seen') return '<i class="fas fa-check-double text-white text-xs status-tick"></i>';
-            return '';
         } else {
             if (status === 'sent') return '<i class="fas fa-check text-gray-400 text-xs status-tick"></i>';
             if (status === 'delivered') return '<i class="fas fa-check-double text-gray-500 text-xs status-tick"></i>';
             if (status === 'seen') return '<i class="fas fa-check-double text-black text-xs status-tick"></i>';
-            return '';
         }
+        return '';
     }
     function renderAttachment(att) {
-        if(!att) return '';
-        if(att.type==='image') return `<div class="mt-2"><img src="${escapeHtml(att.data)}" class="file-preview shadow-sm border border-gray-300" onclick="window.open('${escapeHtml(att.data)}','_blank')"></div>`;
-        let icon = att.mime?.includes('pdf') ? 'fa-file-pdf' : 'fa-file-alt';
+        if (!att) return '';
+        if (att.type === 'image') return `<div class="mt-2"><img src="${escapeHtml(att.data)}" class="file-preview shadow-sm border border-gray-300" onclick="window.open('${escapeHtml(att.data)}','_blank')"></div>`;
+        const icon = att.mime?.includes('pdf') ? 'fa-file-pdf' : 'fa-file-alt';
         return `<div class="file-attachment bg-white/60 rounded-xl p-2 mt-2 inline-flex gap-2 border border-gray-200"><i class="fas ${icon} text-black"></i><span class="text-sm truncate">${escapeHtml(att.name)}</span><a href="${escapeHtml(att.data)}" download class="text-black"><i class="fas fa-download"></i></a></div>`;
     }
-
-    // Emoji list
     const allEmojis = ["😀","😃","😄","😁","😆","😅","😂","🤣","😊","😇","🙂","🙃","😉","😌","😍","🥰","😘","😗","😙","😚","😋","😛","😝","😜","🤪","🤨","🧐","🤓","😎","🥸","🤩","🥳","😏","😒","😞","😔","😟","😕","🙁","☹️","😣","😖","😫","😩","🥺","😢","😭","😤","😠","😡","🤬","🤯","😳","🥵","🥶","😱","😨","😰","😥","😓","🤗","🤔","🤭","🤫","🤥","😶","😐","😑","😬","🙄","😯","😦","😧","😮","😲","🥱","😴","🤤","😪","❤️","🧡","💛","💚","💙","💜","🖤","🤍","🤎","💔","💕","💞","💓","💗","💖","💘","💝","👍","👎","👊","✊","🤛","🤜","🤞","✌️","🤟","🤘","👌","👈","👉","👆","👇","☝️","✋","🤚","🖐️","🖖","👋","🤙","💪","🖕","✍️","🙏","👄","👅","👂","👃","👣","👀","👶","🧒","👦","👧","🧑","👩","🧔","👨","👵","🧓","👴","👲","👳","🧕","👮","👷","💂","🕵️","👩‍⚕️","👨‍⚕️","👩‍🌾","👨‍🌾","👩‍🍳","👨‍🍳","👩‍🔧","👨‍🔧","🐶","🐱","🐭","🐹","🐰","🦊","🐻","🐼","🐨","🐯","🦁","🐮","🐷","🐸","🐵","🙈","🙉","🙊","🐒","🐔","🐧","🐦","🐤","🐴","🐺","🐌","🐛","🦋","🐜","🐝","🐞","🦄","🦋","🌈","⭐","🌟","🔥","💧","💨","🌞","🌝","🌚","🌛","🌜","🌍","🌎","🌏","🌑","🌒","🌓","🌔","🌕","🌖","🌗","🌘","🌙","🌠","🕰️","⌛","⏳","⌚","⏰","🎈","🎉","🎊","🎁","🎀","🎏","🎐","🎈"];
     const uniqueEmojis = [...new Set(allEmojis)];
-    
     function renderEmojiPicker() {
         let picker = document.createElement('div');
         picker.className = 'emoji-picker hidden';
@@ -289,10 +245,7 @@
             span.textContent = emoji;
             span.onclick = (e) => {
                 let input = document.getElementById('messageInput');
-                if (input) {
-                    input.value += emoji;
-                    input.focus();
-                }
+                if (input) { input.value += emoji; input.focus(); }
                 picker.classList.add('hidden');
                 e.stopPropagation();
             };
@@ -300,31 +253,21 @@
         }
         return picker;
     }
-
-    // Persistent file input for profile picture
     let persistentFileInput = null;
     function createPersistentFileInput() {
         if (!persistentFileInput) {
             persistentFileInput = document.createElement('input');
             persistentFileInput.type = 'file';
-            persistentFileInput.accept = 'image/*';
+            persistentFileInput.accept = 'image/*,application/pdf,text/plain';
             persistentFileInput.style.display = 'none';
-            persistentFileInput.id = 'globalProfileUpload';
             document.body.appendChild(persistentFileInput);
             persistentFileInput.addEventListener('change', async (e) => {
-                let file = e.target.files[0];
-                if (!file || !currentUser) return;
-                let reader = new FileReader();
-                reader.onload = (ev) => {
-                    let users = getUsers();
-                    let idx = users.findIndex(u => u.username === currentUser.username);
-                    if (idx !== -1) {
-                        users[idx].profilePic = ev.target.result;
-                        saveUsers(users);
-                        currentUser.profilePic = ev.target.result;
-                        setCurrentUser(currentUser);
-                        renderMainInterface();
-                    }
+                const file = e.target.files[0];
+                if (!file || !currentUser || !activeChatUserId) return;
+                const reader = new FileReader();
+                reader.onload = async (ev) => {
+                    const att = file.type.startsWith('image') ? { type: 'image', data: ev.target.result, name: file.name, mime: file.type } : { type: 'file', data: ev.target.result, name: file.name, mime: file.type };
+                    await sendMessage(currentUser.uid, activeChatUserId, "", att);
                 };
                 reader.readAsDataURL(file);
                 persistentFileInput.value = '';
@@ -332,230 +275,88 @@
         }
         return persistentFileInput;
     }
+    let drawerOpen = false;
+    function openDrawer() { document.getElementById('drawer').classList.add('open'); document.getElementById('overlay').classList.add('active'); drawerOpen = true; }
+    function closeDrawer() { document.getElementById('drawer').classList.remove('open'); document.getElementById('overlay').classList.remove('active'); drawerOpen = false; }
 
-    // ----- UI -----
-    const appRoot = document.getElementById("appRoot");
-    let currentUser = null;
-    let activeChatUser = null;
-    let messageElementsMap = new Map();
-    let refreshInterval = null;
-
-    function refreshFriendsList(containerId = "friendsList") {
-        let container = document.getElementById(containerId);
-        if(!container) return;
-        let friends = getFriendsList(currentUser.username);
-        let enriched = friends.map(f => {
-            let conv = getConversation(currentUser.username, f);
-            let last = conv.length ? conv[conv.length-1] : null;
-            let unread = conv.filter(m => m.toUser === currentUser.username && m.status !== 'seen').length;
-            return { friend: f, lastMsg: last, unread, online: isUserOnline(f) };
-        }).sort((a,b)=> (b.lastMsg?.timestamp||0)-(a.lastMsg?.timestamp||0));
+    async function refreshFriendsList(containerId) {
+        const container = document.getElementById(containerId);
+        if (!container) return;
+        const friendIds = await getFriendsList(currentUser.uid);
+        const friendsData = [];
+        for (const fid of friendIds) {
+            const userDoc = await usersRef.doc(fid).get();
+            if (!userDoc.exists) continue;
+            const user = userDoc.data();
+            const online = await isUserOnline(fid);
+            const lastMsgQuery = await messagesRef.where("from", "in", [[currentUser.uid, fid], [fid, currentUser.uid]]).orderBy("timestamp", "desc").limit(1).get();
+            let lastMsg = lastMsgQuery.empty ? null : lastMsgQuery.docs[0].data();
+            const unreadQuery = await messagesRef.where("to", "==", currentUser.uid).where("from", "==", fid).where("status", "!=", "seen").get();
+            const unread = unreadQuery.size;
+            friendsData.push({ uid: fid, username: user.username, profilePic: user.profilePic, lastMsg, unread, online });
+        }
+        friendsData.sort((a,b) => (b.lastMsg?.timestamp?.toMillis?.() || 0) - (a.lastMsg?.timestamp?.toMillis?.() || 0));
         let html = '';
-        for(let e of enriched) {
-            let lastText = e.lastMsg ? (e.lastMsg.attachment ? (e.lastMsg.attachment.type==='image'?'📷 Photo':`📎 ${e.lastMsg.attachment.name}`) : (e.lastMsg.text.length>30?e.lastMsg.text.slice(0,27)+'...':e.lastMsg.text)) : "Tap to chat";
-            let lastTime = e.lastMsg ? formatTime(e.lastMsg.timestamp) : "";
-            let isActive = activeChatUser === e.friend;
-            let statusDot = e.online ? '<span class="online-dot mr-1"></span>' : '<span class="offline-dot mr-1"></span>';
-            let userObj = getUsers().find(u=>u.username===e.friend);
-            let avatar = userObj?.profilePic || `https://ui-avatars.com/api/?background=000&color=fff&name=${e.friend}`;
-            html += `<div class="contact-item flex items-center gap-3 p-3 cursor-pointer ${isActive ? 'active-chat' : ''} border-b border-gray-200" data-chat="${escapeHtml(e.friend)}">
-                        <img class="w-10 h-10 rounded-full object-cover" src="${escapeHtml(avatar)}">
-                        <div class="flex-1"><div class="flex justify-between"><h4 class="font-semibold flex items-center gap-1">${escapeHtml(e.friend)} ${statusDot}</h4><span class="text-xs text-gray-500">${lastTime}</span></div>
+        for (const f of friendsData) {
+            let lastText = f.lastMsg ? (f.lastMsg.attachment ? (f.lastMsg.attachment.type === 'image' ? '📷 Photo' : `📎 ${f.lastMsg.attachment.name}`) : (f.lastMsg.text.length > 30 ? f.lastMsg.text.slice(0,27)+'...' : f.lastMsg.text)) : "Tap to chat";
+            let lastTime = f.lastMsg ? formatTime(f.lastMsg.timestamp) : '';
+            const isActive = activeChatUserId === f.uid;
+            const statusDot = f.online ? '<span class="online-dot mr-1"></span>' : '<span class="offline-dot mr-1"></span>';
+            html += `<div class="contact-item flex items-center gap-3 p-3 cursor-pointer ${isActive ? 'active-chat' : ''} border-b border-gray-200" data-chat="${f.uid}">
+                        <img class="w-10 h-10 rounded-full object-cover" src="${escapeHtml(f.profilePic)}">
+                        <div class="flex-1"><div class="flex justify-between"><h4 class="font-semibold flex items-center gap-1">${escapeHtml(f.username)} ${statusDot}</h4><span class="text-xs text-gray-500">${lastTime}</span></div>
                         <p class="text-sm text-gray-600 truncate">${escapeHtml(lastText)}</p></div>
-                        ${e.unread>0?`<div class="bg-black text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">${e.unread}</div>`:''}
+                        ${f.unread > 0 ? `<div class="bg-black text-white text-xs font-bold rounded-full w-5 h-5 flex items-center justify-center">${f.unread}</div>` : ''}
                     </div>`;
         }
-        if(friends.length===0) html = `<div class="p-4 text-center text-gray-500"><i class="fas fa-user-plus"></i> No friends yet. Add someone!</div>`;
+        if (friendsData.length === 0) html = `<div class="p-4 text-center text-gray-500"><i class="fas fa-user-plus"></i> No friends yet. Add someone!</div>`;
         container.innerHTML = html;
         document.querySelectorAll(`#${containerId} [data-chat]`).forEach(el => {
-            el.addEventListener('click', () => { 
-                activeChatUser = el.getAttribute('data-chat'); 
-                renderMainInterface();
-                closeDrawer();
-            });
+            el.addEventListener('click', () => { activeChatUserId = el.getAttribute('data-chat'); renderMainInterface(); closeDrawer(); });
         });
     }
-
-    function renderChatMessages() {
-        if(!activeChatUser || !areFriends(currentUser.username, activeChatUser)) return;
-        let conv = getConversation(currentUser.username, activeChatUser);
-        let container = document.getElementById("chatMessages");
-        if(!container) return;
-        if(!conv.length) { container.innerHTML = `<div class="flex flex-col items-center justify-center h-full text-gray-500"><i class="fas fa-comment-dots text-5xl mb-2"></i><p>Say hi to your friend!</p></div>`; messageElementsMap.clear(); return; }
-        let existing = new Set(); document.querySelectorAll('#chatMessages .msg-wrapper').forEach(el => { let mid = el.getAttribute('data-id'); if(mid) existing.add(mid); });
-        let newMsgs = conv.filter(m => !existing.has(m.id));
-        if(newMsgs.length) {
-            let buffer = '';
-            let lastDate=null;
-            for(let msg of newMsgs) {
-                let isSent = msg.fromUser === currentUser.username;
-                let d = new Date(msg.timestamp).toDateString();
-                if(lastDate !== d) { buffer += `<div class="flex justify-center my-2"><span class="bg-white/80 text-gray-600 text-xs px-3 py-1 rounded-full shadow-sm">${formatDateHeader(msg.timestamp)}</span></div>`; lastDate=d; }
-                let icon = renderStatusIcon(msg.status, isSent);
-                let attachHtml = msg.attachment ? renderAttachment(msg.attachment) : '';
-                buffer += `<div class="msg-wrapper flex ${isSent?'justify-end':'justify-start'} message-new" data-id="${msg.id}" data-ts="${msg.timestamp}">
-                            <div class="message-bubble ${isSent?'sent-bubble bg-black text-white':'received-bubble bg-gray-200 text-gray-800'} rounded-2xl px-4 py-2 max-w-[80%] shadow-sm">
-                                ${msg.text?`<p class="text-sm break-words">${escapeHtml(msg.text)}</p>`:''}${attachHtml}
-                                <div class="text-right text-[10px] mt-1 flex justify-end items-center gap-1 msg-status" data-id="${msg.id}">${formatTime(msg.timestamp)} ${icon}</div>
-                            </div></div>`;
-            }
-            container.insertAdjacentHTML('beforeend', buffer);
-            container.scrollTop = container.scrollHeight;
-        }
-        let allMsgs = getMessages();
-        let map = new Map(allMsgs.map(m=>[m.id,m]));
-        document.querySelectorAll('.msg-status').forEach(el => {
-            let mid = el.getAttribute('data-id');
-            let msg = map.get(mid);
-            if(msg) {
-                let isSent = msg.fromUser === currentUser.username;
-                let newIcon = renderStatusIcon(msg.status, isSent);
-                let newHtml = `${formatTime(msg.timestamp)} ${newIcon}`;
-                if(el.innerHTML !== newHtml) el.innerHTML = newHtml;
-                if(!messageElementsMap.has(mid)) messageElementsMap.set(mid, el);
-            }
-        });
-        markDelivered(currentUser.username, activeChatUser);
-        setTimeout(() => { markSeen(currentUser.username, activeChatUser); refreshFriendsList("friendsListDrawer"); refreshFriendsList("friendsListDesktop"); }, 400);
-    }
-
-    function renderRequestsArea(containerId = "requestsContainer") {
-        let container = document.getElementById(containerId);
-        if(!container) return;
-        let pending = getPendingRequestsForUser(currentUser.username);
-        if(pending.length===0) { container.innerHTML = `<div class="text-center text-gray-500 text-sm p-2">No pending requests</div>`; return; }
+    async function renderRequestsArea(containerId) {
+        const container = document.getElementById(containerId);
+        if (!container) return;
+        const pending = await getPendingRequestsForUser(currentUser.uid);
+        if (pending.length === 0) { container.innerHTML = `<div class="text-center text-gray-500 text-sm p-2">No pending requests</div>`; return; }
         let html = '';
-        for(let req of pending) {
-            let fromUser = getUsers().find(u=>u.username===req.from);
-            let avatar = fromUser?.profilePic || `https://ui-avatars.com/api/?background=000&color=fff&name=${req.from}`;
+        for (const req of pending) {
+            const fromUser = (await usersRef.doc(req.from).get()).data();
             html += `<div class="request-item flex items-center justify-between p-2 border-b border-gray-200" data-req="${req.id}">
-                        <div class="flex items-center gap-2"><img class="w-8 h-8 rounded-full" src="${escapeHtml(avatar)}"><span class="font-medium">${escapeHtml(req.from)}</span></div>
+                        <div class="flex items-center gap-2"><img class="w-8 h-8 rounded-full" src="${escapeHtml(fromUser.profilePic)}"><span class="font-medium">${escapeHtml(fromUser.username)}</span></div>
                         <div class="flex gap-2"><button class="acceptReq bg-black text-white px-3 py-1 rounded-full text-xs">Accept</button><button class="rejectReq bg-gray-300 text-black px-3 py-1 rounded-full text-xs">Reject</button></div>
                     </div>`;
         }
         container.innerHTML = html;
         document.querySelectorAll(`#${containerId} .acceptReq`).forEach(btn => {
-            let reqDiv = btn.closest('[data-req]');
-            let id = reqDiv.getAttribute('data-req');
-            btn.addEventListener('click', () => { acceptRequest(id); renderMainInterface(); });
+            const id = btn.closest('[data-req]').getAttribute('data-req');
+            btn.addEventListener('click', async () => { await acceptRequest(id); renderMainInterface(); });
         });
         document.querySelectorAll(`#${containerId} .rejectReq`).forEach(btn => {
-            let reqDiv = btn.closest('[data-req]');
-            let id = reqDiv.getAttribute('data-req');
-            btn.addEventListener('click', () => { rejectRequest(id); renderMainInterface(); });
+            const id = btn.closest('[data-req]').getAttribute('data-req');
+            btn.addEventListener('click', async () => { await rejectRequest(id); renderMainInterface(); });
         });
     }
-
-    async function attachChatEvents() {
-        let sendBtn = document.getElementById("sendBtn");
-        let msgInput = document.getElementById("messageInput");
-        let attachBtn = document.getElementById("attachBtn");
-        let emojiBtn = document.getElementById("emojiBtn");
-        let sendFn = () => {
-            let text = msgInput.value.trim();
-            if(text && activeChatUser && areFriends(currentUser.username, activeChatUser)) {
-                sendMessage(currentUser.username, activeChatUser, text, null);
-                msgInput.value = "";
-                renderChatMessages(); refreshFriendsList("friendsListDrawer"); refreshFriendsList("friendsListDesktop");
-            }
-        };
-        if(sendBtn) sendBtn.onclick = sendFn;
-        if(msgInput) msgInput.onkeypress = (e) => { if(e.key==='Enter') sendFn(); };
-        if(attachBtn) {
-            attachBtn.onclick = () => {
-                let input = document.createElement('input'); input.type='file'; input.accept='image/*,application/pdf,text/plain';
-                input.onchange = (e) => {
-                    let file = e.target.files[0];
-                    if(file && activeChatUser && areFriends(currentUser.username, activeChatUser)) {
-                        let reader = new FileReader();
-                        reader.onload = (ev) => {
-                            let att = file.type.startsWith('image') ? { type:'image', data:ev.target.result, name:file.name, mime:file.type } : { type:'file', data:ev.target.result, name:file.name, mime:file.type };
-                            sendMessage(currentUser.username, activeChatUser, "", att);
-                            renderChatMessages(); refreshFriendsList("friendsListDrawer"); refreshFriendsList("friendsListDesktop");
-                        };
-                        reader.readAsDataURL(file);
-                    }
-                }; input.click();
-            };
-        }
-        if(emojiBtn) {
-            let picker = document.getElementById('emojiPicker');
-            if (!picker) {
-                picker = renderEmojiPicker();
-                document.body.appendChild(picker);
-            }
-            emojiBtn.onclick = (e) => {
-                e.stopPropagation();
-                picker.classList.toggle('hidden');
-            };
-            document.addEventListener('click', (e) => {
-                if (picker && !picker.contains(e.target) && e.target !== emojiBtn) picker.classList.add('hidden');
-            });
-        }
-    }
-
-    let drawerOpen = false;
-    function openDrawer() { document.getElementById('drawer').classList.add('open'); document.getElementById('overlay').classList.add('active'); drawerOpen = true; }
-    function closeDrawer() { document.getElementById('drawer').classList.remove('open'); document.getElementById('overlay').classList.remove('active'); drawerOpen = false; }
-
-    function attachProfilePicButtons() {
-        const fileInput = createPersistentFileInput();
-        document.querySelectorAll('#changePicLabel, #changePicLabelDesktop, .changePicBtn').forEach(btn => {
-            btn.addEventListener('click', (e) => {
-                e.preventDefault();
-                fileInput.click();
-            });
-        });
-        const changeLabels = document.querySelectorAll('[class*="cursor-pointer"]');
-        changeLabels.forEach(el => {
-            if (el.innerText.includes('Change picture') || el.innerText.includes('Change pic')) {
-                el.onclick = (e) => { e.preventDefault(); fileInput.click(); };
-            }
-        });
-    }
-
-    function attachUsernameChange() {
-        const btn = document.getElementById("changeUsernameBtn");
-        const btnDesktop = document.getElementById("changeUsernameBtnDesktop");
-        const handler = () => {
-            let newName = prompt("Enter new username (min 3 characters):");
-            if (!newName) return;
-            let result = changeUsername(currentUser.username, newName);
-            if (result.success) {
-                alert(`Username changed to ${result.newUsername}. Please login again.`);
-                stopHeartbeat(currentUser.username);
-                setCurrentUser(null);
-                currentUser = null;
-                renderAuthScreen();
-            } else {
-                alert(result.error);
-            }
-        };
-        if (btn) btn.onclick = handler;
-        if (btnDesktop) btnDesktop.onclick = handler;
-    }
-
-    function renderMainInterface() {
-        if(!currentUser) return;
-        let friends = getFriendsList(currentUser.username);
-        let activeContact = friends.find(f=>f===activeChatUser);
-        if(activeChatUser && !activeContact) activeChatUser = null;
-        let canChange = canChangeUsername(getUsers().find(u=>u.username===currentUser.username));
-        let changeInfo = canChange ? "Change username" : "Username (14d cooldown)";
-        
-        let chatHtml = (activeChatUser && activeContact) ? `
+    async function renderMainInterface() {
+        if (!currentUser) return;
+        const friends = await getFriendsList(currentUser.uid);
+        const activeContact = friends.includes(activeChatUserId);
+        if (activeChatUserId && !activeContact) activeChatUserId = null;
+        const userDoc = await usersRef.doc(currentUser.uid).get();
+        const userData = userDoc.data();
+        const canChange = !userData.lastUsernameChange || (Date.now() - userData.lastUsernameChange.toDate().getTime()) > 14*24*60*60*1000;
+        const changeInfo = canChange ? "Change username" : "Username (14d cooldown)";
+        const chatHtml = (activeChatUserId && activeContact) ? `
             <div class="bg-white px-4 py-3 flex items-center gap-3 border-b border-gray-200 sticky top-0 z-10">
                 <button id="menuToggle" class="text-black text-xl mr-1 md:hidden"><i class="fas fa-bars"></i></button>
-                <img class="w-10 h-10 rounded-full object-cover" src="${escapeHtml(getUsers().find(u=>u.username===activeChatUser)?.profilePic||'')}">
-                <div><h3 class="font-bold text-black">${escapeHtml(activeChatUser)}</h3><span class="text-xs ${isUserOnline(activeChatUser)?'text-green-600':'text-gray-500'} flex items-center gap-1">${isUserOnline(activeChatUser)?'● online':'○ offline'}</span></div>
+                <img class="w-10 h-10 rounded-full object-cover" src="${escapeHtml((await usersRef.doc(activeChatUserId).get()).data()?.profilePic || '')}">
+                <div><h3 class="font-bold text-black">${escapeHtml((await usersRef.doc(activeChatUserId).get()).data()?.username || '')}</h3><span class="text-xs" id="onlineStatusChat">● online</span></div>
             </div>
             <div id="chatMessages" class="flex-1 overflow-y-auto p-4 chat-bg"></div>
-            <div class="p-3 bg-white border-t border-gray-200 flex gap-2 relative"><button id="emojiBtn" class="text-2xl text-black">😊</button><button id="attachBtn" class="text-gray-700 text-xl"><i class="fas fa-paperclip"></i></button><input id="messageInput" class="flex-1 bg-gray-100 rounded-full px-4 py-3 outline-none border border-gray-300 text-base"><button id="sendBtn" class="bg-black text-white p-3 rounded-full w-12 h-12"><i class="fas fa-paper-plane"></i></button></div>
+            <div class="p-3 bg-white border-t border-gray-200 flex gap-2 relative"><button id="emojiBtn" class="text-2xl text-black">😊</button><button id="attachBtn" class="text-gray-700 text-xl"><i class="fas fa-paperclip"></i></button><input id="messageInput" class="flex-1 bg-gray-100 rounded-full px-4 py-3 outline-none border border-gray-300 text-base" placeholder="Type a message..."><button id="sendBtn" class="bg-black text-white p-3 rounded-full w-12 h-12"><i class="fas fa-paper-plane"></i></button></div>
         ` : `<div class="flex-1 flex items-center justify-center flex-col text-gray-500 p-4"><i class="fas fa-user-friends text-5xl mb-3"></i><p class="text-center">Select a friend to start messaging</p><button id="menuToggleEmpty" class="mt-4 bg-black text-white px-4 py-2 rounded-full md:hidden"><i class="fas fa-bars"></i> Open Contacts</button></div>`;
-
-        let html = `
-        <div class="h-screen w-full flex flex-col md:flex-row bg-white">
-            <!-- Mobile drawer -->
+        const html = `<div class="h-screen w-full flex flex-col md:flex-row bg-white">
             <div id="drawer" class="drawer">
                 <div class="bg-black text-white p-4 sticky top-0">
                     <div class="flex items-center gap-3"><img class="w-12 h-12 rounded-full border-2 border-white object-cover" src="${escapeHtml(currentUser.profilePic)}"><div><h2 class="text-xl font-bold logo-font">SIMP</h2><span class="text-xs flex items-center gap-1"><span class="online-dot"></span> online</span></div><button id="closeDrawer" class="ml-auto text-white text-xl"><i class="fas fa-times"></i></button></div>
@@ -567,8 +368,6 @@
                 <div id="friendsListDrawer" class="flex-1 overflow-y-auto pb-20"></div>
             </div>
             <div id="overlay" class="overlay" onclick="closeDrawer()"></div>
-            
-            <!-- Desktop sidebar -->
             <div class="hidden md:flex md:w-96 flex-col border-r border-gray-200 bg-white">
                 <div class="bg-black text-white p-4"><div class="flex items-center gap-3"><img class="w-12 h-12 rounded-full border-2 border-white object-cover" src="${escapeHtml(currentUser.profilePic)}"><div><h2 class="text-xl font-bold logo-font">SIMP</h2><span class="text-xs flex items-center gap-1">Secure Messenger</span></div><button id="logoutBtnDesktop" class="ml-auto bg-white/20 p-2 rounded-full"><i class="fas fa-sign-out-alt"></i></button></div>
                 <div class="mt-2 flex flex-wrap gap-2"><span id="changePicLabelDesktop" class="text-xs bg-white/20 px-3 py-1.5 rounded-full cursor-pointer"><i class="fas fa-camera"></i> Change picture</span><button id="changeUsernameBtnDesktop" class="text-xs bg-white/20 px-3 py-1.5 rounded-full">${changeInfo}</button></div></div>
@@ -577,108 +376,163 @@
                 <div id="requestsContainerDesktop" class="p-2 border-b max-h-32 overflow-y-auto text-sm bg-gray-50"></div>
                 <div id="friendsListDesktop" class="flex-1 overflow-y-auto"></div>
             </div>
-            
-            <!-- Chat area -->
             <div class="flex-1 flex flex-col relative bg-white">${chatHtml}</div>
-        </div>
-        `;
+        </div>`;
         appRoot.innerHTML = html;
-        attachProfilePicButtons();
-        attachUsernameChange();
-        
-        const toggleBtn = document.getElementById("menuToggle") || document.getElementById("menuToggleEmpty");
-        const closeBtn = document.getElementById("closeDrawer");
-        if(toggleBtn) toggleBtn.onclick = openDrawer;
-        if(closeBtn) closeBtn.onclick = closeDrawer;
+        const fileInput = createPersistentFileInput();
+        document.querySelectorAll('#changePicLabel, #changePicLabelDesktop').forEach(el => el.onclick = () => fileInput.click());
+        const changeHandler = async () => {
+            let newName = prompt("Enter new username (min 3 characters):");
+            if (!newName) return;
+            const res = await changeUsername(currentUser.uid, newName);
+            alert(res.success ? `Username changed to ${res.newUsername}` : res.error);
+            if (res.success) renderMainInterface();
+        };
+        document.getElementById("changeUsernameBtn")?.addEventListener("click", changeHandler);
+        document.getElementById("changeUsernameBtnDesktop")?.addEventListener("click", changeHandler);
+        document.getElementById("menuToggle")?.addEventListener("click", openDrawer);
+        document.getElementById("menuToggleEmpty")?.addEventListener("click", openDrawer);
+        document.getElementById("closeDrawer")?.addEventListener("click", closeDrawer);
         window.closeDrawer = closeDrawer;
-        
-        const logoutBtn = document.getElementById("logoutBtnDesktop");
-        if(logoutBtn) logoutBtn.onclick = () => { stopHeartbeat(currentUser.username); setCurrentUser(null); currentUser=null; if(refreshInterval) clearInterval(refreshInterval); renderAuthScreen(); };
-        
-        refreshFriendsList("friendsListDrawer");
-        refreshFriendsList("friendsListDesktop");
-        renderRequestsArea("requestsContainerDrawer");
-        renderRequestsArea("requestsContainerDesktop");
-        
-        function setupSearch(searchId, resultsId) {
-            let searchBox = document.getElementById(searchId);
-            let resultsDiv = document.getElementById(resultsId);
-            if(!searchBox) return;
-            searchBox.oninput = (e) => {
-                let q = e.target.value.trim().toLowerCase();
-                if(!q) { resultsDiv.classList.add("hidden"); return; }
-                let allUsers = getUsers().filter(u=>u.username.toLowerCase().includes(q) && u.username !== currentUser.username && !areFriends(currentUser.username, u.username));
-                if(allUsers.length===0) resultsDiv.innerHTML = `<div class="p-2 text-gray-500">No users</div>`;
-                else resultsDiv.innerHTML = allUsers.map(u=>`<div data-add="${u.username}" class="p-2 hover:bg-gray-100 cursor-pointer flex gap-2 items-center border-b"><img class="w-8 h-8 rounded-full" src="${u.profilePic}"><span>${u.username}</span><button class="ml-auto bg-black text-white text-xs px-2 py-1 rounded-full">Add friend</button></div>`).join('');
+        document.getElementById("logoutBtnDesktop")?.addEventListener("click", logout);
+        await refreshFriendsList("friendsListDrawer");
+        await refreshFriendsList("friendsListDesktop");
+        await renderRequestsArea("requestsContainerDrawer");
+        await renderRequestsArea("requestsContainerDesktop");
+        async function setupSearch(searchId, resultsId) {
+            const searchBox = document.getElementById(searchId);
+            const resultsDiv = document.getElementById(resultsId);
+            if (!searchBox) return;
+            searchBox.oninput = async (e) => {
+                const q = e.target.value.trim().toLowerCase();
+                if (!q) { resultsDiv.classList.add("hidden"); return; }
+                const allUsers = (await usersRef.get()).docs.map(d => ({ uid: d.id, ...d.data() }));
+                const filtered = allUsers.filter(u => u.username.toLowerCase().includes(q) && u.uid !== currentUser.uid && !(await areFriends(currentUser.uid, u.uid)));
+                if (filtered.length === 0) resultsDiv.innerHTML = `<div class="p-2 text-gray-500">No users</div>`;
+                else resultsDiv.innerHTML = filtered.map(u => `<div data-add="${u.uid}" class="p-2 hover:bg-gray-100 cursor-pointer flex gap-2 items-center border-b"><img class="w-8 h-8 rounded-full" src="${u.profilePic}"><span>${u.username}</span><button class="ml-auto bg-black text-white text-xs px-2 py-1 rounded-full">Add friend</button></div>`).join('');
                 resultsDiv.classList.remove("hidden");
-                document.querySelectorAll(`#${resultsId} [data-add]`).forEach(btn=>{
-                    btn.addEventListener("click",()=>{
-                        let target = btn.getAttribute("data-add");
-                        sendFriendRequest(currentUser.username, target);
-                        alert(`🤝 Friend request sent to ${target}`);
+                document.querySelectorAll(`#${resultsId} [data-add]`).forEach(btn => {
+                    btn.addEventListener("click", async () => {
+                        const target = btn.getAttribute("data-add");
+                        await sendFriendRequest(currentUser.uid, target);
+                        alert("Friend request sent");
                         searchBox.value = "";
                         resultsDiv.classList.add("hidden");
-                        refreshFriendsList("friendsListDrawer");
-                        refreshFriendsList("friendsListDesktop");
-                        renderRequestsArea("requestsContainerDrawer");
-                        renderRequestsArea("requestsContainerDesktop");
+                        await renderRequestsArea("requestsContainerDrawer");
+                        await renderRequestsArea("requestsContainerDesktop");
                     });
                 });
             };
-            document.addEventListener('click',(e)=>{ if(!searchBox?.contains(e.target) && !resultsDiv?.contains(e.target)) resultsDiv?.classList.add("hidden"); });
+            document.addEventListener('click', (e) => { if (searchBox && !searchBox.contains(e.target) && resultsDiv && !resultsDiv.contains(e.target)) resultsDiv.classList.add("hidden"); });
         }
         setupSearch("searchUserDrawer", "searchResultsDrawer");
         setupSearch("searchUserDesktop", "searchResultsDesktop");
-        
-        if(activeChatUser && activeContact) {
-            renderChatMessages();
-            attachChatEvents();
-            if(refreshInterval) clearInterval(refreshInterval);
-            refreshInterval = setInterval(() => { if(activeChatUser) renderChatMessages(); }, 2000);
-        } else {
-            let emojiBtnAny = document.getElementById("emojiBtn");
-            if(emojiBtnAny) {
+        if (activeChatUserId && activeContact) {
+            loadMessagesListener(currentUser.uid, activeChatUserId, (messages) => {
+                const container = document.getElementById("chatMessages");
+                if (!container) return;
+                if (!messages.length) { container.innerHTML = `<div class="flex flex-col items-center justify-center h-full text-gray-500"><i class="fas fa-comment-dots text-5xl mb-2"></i><p>Say hi to your friend!</p></div>`; return; }
+                let html = '', lastDate = null;
+                for (const msg of messages) {
+                    const isSent = msg.from === currentUser.uid;
+                    const d = msg.timestamp ? new Date(msg.timestamp.toMillis()).toDateString() : '';
+                    if (lastDate !== d && d) { html += `<div class="flex justify-center my-2"><span class="bg-white/80 text-gray-600 text-xs px-3 py-1 rounded-full shadow-sm">${formatDateHeader(msg.timestamp)}</span></div>`; lastDate = d; }
+                    const icon = renderStatusIcon(msg.status, isSent);
+                    const attachHtml = msg.attachment ? renderAttachment(msg.attachment) : '';
+                    html += `<div class="msg-wrapper flex ${isSent ? 'justify-end' : 'justify-start'} message-new">
+                                <div class="message-bubble ${isSent ? 'sent-bubble bg-black text-white' : 'received-bubble bg-gray-200 text-gray-800'} rounded-2xl px-4 py-2 max-w-[80%] shadow-sm">
+                                    ${msg.text ? `<p class="text-sm break-words">${escapeHtml(msg.text)}</p>` : ''}${attachHtml}
+                                    <div class="text-right text-[10px] mt-1 flex justify-end items-center gap-1">${formatTime(msg.timestamp)} ${icon}</div>
+                                </div>
+                            </div>`;
+                }
+                container.innerHTML = html;
+                container.scrollTop = container.scrollHeight;
+            });
+            const sendBtn = document.getElementById("sendBtn");
+            const msgInput = document.getElementById("messageInput");
+            const attachBtn = document.getElementById("attachBtn");
+            const emojiBtn = document.getElementById("emojiBtn");
+            const sendFn = async () => {
+                const text = msgInput.value.trim();
+                if (text) { await sendMessage(currentUser.uid, activeChatUserId, text, null); msgInput.value = ""; }
+            };
+            if (sendBtn) sendBtn.onclick = sendFn;
+            if (msgInput) msgInput.onkeypress = (e) => { if (e.key === 'Enter') sendFn(); };
+            if (attachBtn) attachBtn.onclick = () => {
+                const input = document.createElement('input'); input.type = 'file'; input.accept = 'image/*,application/pdf,text/plain';
+                input.onchange = async (e) => {
+                    const file = e.target.files[0];
+                    if (!file) return;
+                    const reader = new FileReader();
+                    reader.onload = async (ev) => {
+                        const att = file.type.startsWith('image') ? { type: 'image', data: ev.target.result, name: file.name, mime: file.type } : { type: 'file', data: ev.target.result, name: file.name, mime: file.type };
+                        await sendMessage(currentUser.uid, activeChatUserId, "", att);
+                    };
+                    reader.readAsDataURL(file);
+                };
+                input.click();
+            };
+            if (emojiBtn) {
                 let picker = renderEmojiPicker();
                 document.body.appendChild(picker);
-                emojiBtnAny.onclick = (e) => { e.stopPropagation(); picker.classList.toggle('hidden'); };
-                document.addEventListener('click', (e) => { if(picker && !picker.contains(e.target) && e.target !== emojiBtnAny) picker.classList.add('hidden'); });
+                emojiBtn.onclick = (e) => { e.stopPropagation(); picker.classList.toggle('hidden'); };
+                document.addEventListener('click', (e) => { if (!picker.contains(e.target) && e.target !== emojiBtn) picker.classList.add('hidden'); });
             }
+            const updateOnline = async () => {
+                const online = await isUserOnline(activeChatUserId);
+                const span = document.getElementById("onlineStatusChat");
+                if (span) span.innerHTML = online ? '● online' : '○ offline';
+            };
+            updateOnline();
+            setInterval(updateOnline, 3000);
         }
     }
-
     function renderAuthScreen() {
         appRoot.innerHTML = `<div class="w-full max-w-md glass-card rounded-3xl shadow-2xl overflow-hidden animate-float-in border border-gray-300 mx-4">
-            <div class="bg-black text-white p-6 text-center"><i class="fas fa-comment-dots text-4xl mb-2"></i><h1 class="text-5xl font-black logo-font">SIMP</h1><p class="text-gray-300 text-sm">Secure Messenger</p></div>
-            <div class="p-6 bg-white"><div class="flex gap-2 mb-4"><button id="loginTab" class="flex-1 py-2 border-b-2 border-black font-bold text-black">Login</button><button id="registerTab" class="flex-1 py-2 text-gray-500">Register</button></div><div id="authForm"></div></div>
+            <div class="bg-black text-white p-6 text-center"><i class="fas fa-envelope text-4xl mb-2"></i><h1 class="text-5xl font-black logo-font">SIMP</h1><p class="text-gray-300 text-sm">Email Login · Secure Messenger</p></div>
+            <div class="p-6 bg-white"><div class="flex gap-2 mb-4 border-b"><button id="loginTab" class="flex-1 py-2 border-b-2 border-black font-bold text-black">Login</button><button id="registerTab" class="flex-1 py-2 text-gray-500">Register</button></div><div id="authForm"></div></div>
         </div>`;
-        let mode="login";
-        function renderForm(){
-            let form = document.getElementById("authForm");
-            if(mode==="login") form.innerHTML = `<input id="user" placeholder="Username" class="w-full border border-gray-300 rounded-xl p-3 mb-3 text-base"><input id="pass" type="password" placeholder="Password" class="w-full border border-gray-300 rounded-xl p-3 text-base"><button id="submitBtn" class="w-full mt-4 bg-black text-white py-3 rounded-xl text-base">Log in</button>`;
-            else form.innerHTML = `<input id="user" placeholder="Username (min 3)" class="w-full border border-gray-300 rounded-xl p-3 mb-3"><input id="pass" type="password" placeholder="Password (min 4)" class="w-full border border-gray-300 rounded-xl p-3"><button id="submitBtn" class="w-full mt-4 bg-black text-white py-3 rounded-xl">Register</button>`;
-            document.getElementById("submitBtn").onclick = () => {
-                let u = document.getElementById("user").value, p = document.getElementById("pass").value;
-                if(mode==="login"){
-                    let res = login(u,p);
-                    if(res.success){ currentUser = res.user; setCurrentUser(currentUser); startHeartbeat(currentUser.username); renderMainInterface(); }
+        let mode = "login";
+        function renderForm() {
+            const formDiv = document.getElementById("authForm");
+            if (mode === "login") {
+                formDiv.innerHTML = `<input id="loginEmail" type="email" placeholder="Email" class="w-full border border-gray-300 rounded-xl p-3 mb-3 text-base"><input id="loginPassword" type="password" placeholder="Password" class="w-full border border-gray-300 rounded-xl p-3 text-base"><button id="submitBtn" class="w-full mt-4 bg-black text-white py-3 rounded-xl text-base">Log in</button>`;
+            } else {
+                formDiv.innerHTML = `<input id="regEmail" type="email" placeholder="Email" class="w-full border border-gray-300 rounded-xl p-3 mb-3"><input id="regUsername" placeholder="Username (min 3)" class="w-full border border-gray-300 rounded-xl p-3 mb-3"><input id="regPassword" type="password" placeholder="Password (min 6)" class="w-full border border-gray-300 rounded-xl p-3"><button id="submitBtn" class="w-full mt-4 bg-black text-white py-3 rounded-xl">Register</button>`;
+            }
+            document.getElementById("submitBtn").onclick = async () => {
+                if (mode === "login") {
+                    const email = document.getElementById("loginEmail").value;
+                    const pwd = document.getElementById("loginPassword").value;
+                    const res = await login(email, pwd);
+                    if (res.success) { currentUser = res.user; startPresence(); renderMainInterface(); }
                     else alert(res.error);
                 } else {
-                    let res = register(u,p);
-                    if(res.success){ currentUser = res.user; setCurrentUser(currentUser); startHeartbeat(currentUser.username); renderMainInterface(); }
+                    const email = document.getElementById("regEmail").value;
+                    const user = document.getElementById("regUsername").value;
+                    const pwd = document.getElementById("regPassword").value;
+                    const res = await register(email, pwd, user);
+                    if (res.success) { currentUser = res.user; startPresence(); renderMainInterface(); }
                     else alert(res.error);
                 }
             };
         }
-        document.getElementById("loginTab").onclick = () => { mode="login"; document.getElementById("loginTab").className="flex-1 py-2 border-b-2 border-black font-bold text-black"; document.getElementById("registerTab").className="flex-1 py-2 text-gray-500"; renderForm(); };
-        document.getElementById("registerTab").onclick = () => { mode="register"; document.getElementById("registerTab").className="flex-1 py-2 border-b-2 border-black font-bold text-black"; document.getElementById("loginTab").className="flex-1 py-2 text-gray-500"; renderForm(); };
+        document.getElementById("loginTab").onclick = () => { mode = "login"; document.getElementById("loginTab").className = "flex-1 py-2 border-b-2 border-black font-bold text-black"; document.getElementById("registerTab").className = "flex-1 py-2 text-gray-500"; renderForm(); };
+        document.getElementById("registerTab").onclick = () => { mode = "register"; document.getElementById("registerTab").className = "flex-1 py-2 border-b-2 border-black font-bold text-black"; document.getElementById("loginTab").className = "flex-1 py-2 text-gray-500"; renderForm(); };
         renderForm();
     }
-
-    window.addEventListener('storage', ()=>{ if(currentUser) { refreshFriendsList("friendsListDrawer"); refreshFriendsList("friendsListDesktop"); renderRequestsArea("requestsContainerDrawer"); renderRequestsArea("requestsContainerDesktop"); if(activeChatUser) renderChatMessages(); } });
-    let sess = getCurrentUser();
-    if(sess && getUsers().find(u=>u.username===sess.username)) { currentUser = sess; startHeartbeat(currentUser.username); renderMainInterface(); }
-    else renderAuthScreen();
-    window.addEventListener('beforeunload',()=>{ if(currentUser) stopHeartbeat(currentUser.username); if(refreshInterval) clearInterval(refreshInterval); });
+    auth.onAuthStateChanged(async (user) => {
+        if (user) {
+            const doc = await usersRef.doc(user.uid).get();
+            if (doc.exists) { currentUser = { uid: user.uid, ...doc.data() }; startPresence(); renderMainInterface(); }
+            else { auth.signOut(); renderAuthScreen(); }
+        } else {
+            if (messageUnsubscribe) messageUnsubscribe();
+            currentUser = null;
+            renderAuthScreen();
+        }
+    });
 </script>
 </body>
 </html>
